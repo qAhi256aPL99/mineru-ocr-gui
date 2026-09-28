@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.venv-mineru/
+.cache/
+.mineru/
+.modelscope/
+mineru-output/
+mineru-gui.ini
+build/
+dist/
+*.spec
