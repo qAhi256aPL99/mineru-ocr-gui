@@ -31,6 +31,9 @@ MinerU/PyTorch 的 GPU 安装方式受显卡、驱动和 CUDA 版本影响。上
 - 单 PDF 识别和目录递归批处理。
 - 递归扫描在独立线程运行，避免阻塞 GUI。
 - 顺序识别，降低显存峰值；默认档位为 `flash`。
+- 显存预算默认 3072 MiB，限制 PyTorch 分配器占用；PDF 按单页窗口、小批量处理。Windows 的 llama.cpp 视觉模型使用 CPU 单并发，保留所选档位和上下文长度，不缩小输入分辨率或关闭识别功能。
+- 检测到显存不足后，等待当前进程退出，再以相同档位和页码在新进程中用 CPU 重试一次；可停止重试。CPU 处理较慢且需要更多系统内存。
+- 显存预算不是整个程序的严格显存上限：驱动、CUDA 上下文等仍有额外占用；其他程序也可能使用显存。
 - 自选输出目录，Markdown 文件平铺输出。
 - 保留标题、段落、表格和 OCR 文本，移除图片引用和图片块。
 - 日志显示扫描总数、当前文件、成功数和失败数。
@@ -38,14 +41,17 @@ MinerU/PyTorch 的 GPU 安装方式受显卡、驱动和 CUDA 版本影响。上
 
 ## 运行资源与输出
 
-`.venv-mineru`、`.cache`、`.mineru`、`.modelscope`、用户配置和识别输出均不提交仓库。开发机可以用普通目录或目录联接提供这些资源；目录联接不是运行要求。GUI 优先调用 `.venv-mineru\Scripts\mineru-kit.exe`，否则查找 `PATH` 中的 `mineru-kit.exe`。
+`.venv-mineru`、`.cache`、`.mineru`、`.modelscope`、用户配置和识别输出均不提交仓库。开发机可以用普通目录或目录联接提供这些资源；目录联接不是运行要求。GUI 优先使用 `.venv-mineru\Scripts\python.exe`，否则查找 `PATH` 中安装了 MinerU 的 `python.exe`，通过 `mineru_worker.py` 设置内存策略后调用 MinerU Kit。部署时须将此脚本放在程序同目录。
 
 ## 验证
 
 ```powershell
-.\.venv-mineru\Scripts\python.exe -m py_compile ippserver\mineru_gui.py ippserver\gui_components.py mineru_gui.py
+.\.venv-mineru\Scripts\python.exe -m py_compile ippserver\mineru_gui.py ippserver\gui_components.py mineru_gui.py mineru_worker.py
+.\.venv-mineru\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 功能调整后还应进行对应的离屏组件测试或真实 PDF 端到端识别。
+
+可用 `python tests/verify_pdf.py "PDF路径" --tier advanced --pages 3` 验证真实 GUI 工作进程、结果过滤和加载；加 `--force-oom` 可将测试预算降至 1 MiB，验证同档位 CPU 重试。该脚本离屏运行，不覆盖用户设置，输出保存在忽略提交的 `mineru-output/low-memory-test/`。
 
 当前仓库没有自动下载模型或内置测试 PDF。语法检查只验证 Python 文件可加载；OCR 功能交付前仍需用真实 PDF 完成一次端到端识别。

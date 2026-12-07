@@ -3,6 +3,7 @@
 import re
 import os
 import sys
+import shutil
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -55,6 +56,9 @@ class Window(QtWidgets.QWidget):
             str(self.project_root / "mineru-gui.ini"), QtCore.QSettings.IniFormat
         )
         self.last_log_line = ""
+        self.memory_error = False
+        self.memory_log_tail = ""
+        self.cpu_retry = False
         self.setWindowTitle("MinerU 结构识别")
         self.resize(860, 620)
 
@@ -75,6 +79,12 @@ class Window(QtWidgets.QWidget):
         self.tier = QtWidgets.QComboBox()
         self.tier.addItems(["flash", "basic", "standard", "advanced"])
         self.tier.setCurrentText("flash")
+        self.memory_budget = QtWidgets.QSpinBox()
+        self.memory_budget.setRange(256, 65536)
+        self.memory_budget.setSingleStep(256)
+        self.memory_budget.setValue(3072)
+        self.memory_budget.setSuffix(" MiB")
+        self.memory_budget.setToolTip("PyTorch 显存预算；视觉模型使用 CPU。显存不足时以同一档位用 CPU 重试，速度会降低。")
         form.addRow("输入 PDF", self.input)
         form.addRow("处理方式", self.batch_mode)
         form.addRow("PDF 目录", self.batch_input)
@@ -82,6 +92,7 @@ class Window(QtWidgets.QWidget):
         form.addRow("输出文件名", self.output_name)
         form.addRow("页码", self.pages)
         form.addRow("识别档位", self.tier)
+        form.addRow("显存预算", self.memory_budget)
 
         self.start = QtWidgets.QPushButton("开始识别")
         self.stop = QtWidgets.QPushButton("停止")
@@ -142,6 +153,7 @@ class Window(QtWidgets.QWidget):
         self.output_directory_picker.edit.textChanged.connect(self._save_settings)
         self.pages.textChanged.connect(self._save_settings)
         self.tier.currentTextChanged.connect(self._save_settings)
+        self.memory_budget.valueChanged.connect(self._save_settings)
 
     def _load_settings(self):
         self.input.setText(self.settings.value("input_pdf", ""))
@@ -150,6 +162,7 @@ class Window(QtWidgets.QWidget):
             self.settings.value("output_directory", str(self.project_root / "mineru-output"))
         )
         self.pages.setText(self.settings.value("pages", "all"))
+        self.memory_budget.setValue(self.settings.value("memory_mb", 3072, type=int))
         tier = self.settings.value("tier", "flash")
         if self.tier.findText(tier) >= 0:
             self.tier.setCurrentText(tier)
@@ -167,6 +180,7 @@ class Window(QtWidgets.QWidget):
         self.settings.setValue("output_directory", self.output_directory_picker.text())
         self.settings.setValue("pages", self.pages.text().strip() or "all")
         self.settings.setValue("tier", self.tier.currentText())
+        self.settings.setValue("memory_mb", self.memory_budget.value())
         self.settings.sync()
 
     def update_output_name(self, input_path):
@@ -202,6 +216,7 @@ class Window(QtWidgets.QWidget):
             self.scan_thread.start()
             return
         self.batch_queue = []
+        self.batch_cancelled = False
         self._start_parse_file(Path(self.input.text()))
 
     def _scan_finished(self, files):
@@ -239,12 +254,13 @@ class Window(QtWidgets.QWidget):
             return
         self._start_parse_file(self.batch_queue.pop(0))
 
-    def _start_parse_file(self, input_path):
+    def _start_parse_file(self, input_path, cpu_retry=False):
         input_path = Path(input_path)
         self.current_input = input_path
-        mineru = self.project_root / ".venv-mineru" / "Scripts" / "mineru-kit.exe"
-        if not mineru.is_file():
-            mineru = Path("mineru-kit.exe")
+        python = self.project_root / ".venv-mineru" / "Scripts" / "python.exe"
+        if not python.is_file():
+            python = Path(shutil.which("python.exe") or "python.exe")
+        worker = self.project_root / "mineru_worker.py"
         output_name = (f"{input_path.stem}.md" if self.batch_mode.isChecked()
                        else self.output_name.text().strip() or f"{input_path.stem}.md")
         self.current_output_stem = Path(output_name).stem
@@ -254,12 +270,12 @@ class Window(QtWidgets.QWidget):
         if input_path.suffix.lower() != ".pdf":
             QtWidgets.QMessageBox.warning(self, "无法识别", "当前测试入口只接受 PDF 文件。")
             return
-        if not mineru.is_file():
+        if not python.is_file() or not worker.is_file():
             QtWidgets.QMessageBox.critical(
                 self,
                 "无法识别",
                 "未找到 MinerU 运行时。GUI 可以独立启动；请将 .venv-mineru 放在程序同目录，"
-                "或把 mineru-kit.exe 加入 PATH。无 CUDA 时将自动使用 CPU。",
+                "或把安装了 MinerU 的 python.exe 加入 PATH。无 CUDA 时将自动使用 CPU。",
             )
             return
         if Path(output_name).suffix.lower() != ".md":
@@ -271,13 +287,21 @@ class Window(QtWidgets.QWidget):
         self.output_directory = base_output
         self.output_directory.mkdir(parents=True, exist_ok=True)
         self.output_path = None
-        if not self.batch_mode.isChecked():
+        if not self.batch_mode.isChecked() and not cpu_retry:
             self.log.clear()
-        else:
+        elif self.batch_mode.isChecked() and not cpu_retry:
             index = self.batch_total - len(self.batch_queue)
             self.log.appendPlainText(f"[{index}/{self.batch_total}] {input_path}")
         self.result.clear()
         self.last_log_line = ""
+        self.memory_error = False
+        self.memory_log_tail = ""
+        self.cpu_retry = cpu_retry
+        if not cpu_retry:
+            self.active_tier = self.tier.currentText()
+            self.active_pages = self.pages.text().strip() or "all"
+        else:
+            self.log.appendPlainText("显存不足，释放原进程后以相同档位使用 CPU 重试。")
         self.progress.setValue(0)
         self.stage.setText("启动 MinerU")
         self.status.setText("正在识别...")
@@ -297,23 +321,32 @@ class Window(QtWidgets.QWidget):
         environment.insert("XDG_CACHE_HOME", str(self.project_root / ".cache"))
         environment.insert("MINERU_MODEL_SOURCE", "modelscope")
         environment.insert("MINERU_MODEL_SMALL_BACKEND", "torch")
-        device_mode = "cuda" if (self.project_root / ".venv-mineru" / "Scripts" / "python.exe").is_file() else "cpu"
-        environment.insert("MINERU_DEVICE_MODE", device_mode)
+        environment.insert("MINERU_GUI_MEMORY_MB", str(self.memory_budget.value()))
+        environment.insert("MINERU_GUI_CPU_ONLY", "1" if cpu_retry else "0")
+        environment.insert("PYTHONIOENCODING", "utf-8")
         self.process.setProcessEnvironment(environment)
         self.process.readyReadStandardOutput.connect(self.read_process_output)
         self.process.finished.connect(self.parse_finished)
         self.process.errorOccurred.connect(self.parse_error)
         arguments = [
-            "parse", str(input_path), "--output", str(self.output_directory),
-            "--pages", self.pages.text().strip() or "all",
-            "--tier", self.tier.currentText(), "--ocr-mode", "auto",
+            "-u", str(worker), "parse", str(input_path), "--output", str(self.output_directory / output_name),
+            "--pages", self.active_pages,
+            "--tier", self.active_tier, "--ocr-mode", "auto",
         ]
-        self.process.start(str(mineru), arguments)
+        self.process.start(str(python), arguments)
 
     def read_process_output(self):
         if self.process:
             data = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
             if data:
+                memory_text = (self.memory_log_tail + data).lower()
+                if any(marker in memory_text for marker in (
+                    "cuda out of memory", "cuda error: out of memory",
+                    "allocation would exceed allowed memory", "torch.outofmemoryerror",
+                    "vulkan out of memory", "erroroutofdevicememory",
+                )):
+                    self.memory_error = True
+                self.memory_log_tail = memory_text[-256:]
                 self.update_progress(data)
                 clean_data = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", data)
                 for line in clean_data.replace("\r", "\n").splitlines():
@@ -345,7 +378,13 @@ class Window(QtWidgets.QWidget):
 
     def parse_finished(self, exit_code, exit_status):
         self.read_process_output()
+        if self.process:
+            self.process.deleteLater()
         normal = exit_status == QtCore.QProcess.NormalExit and exit_code == 0
+        if not normal and self.memory_error and not self.cpu_retry and not self.batch_cancelled:
+            self.process = None
+            self._start_parse_file(self.current_input, cpu_retry=True)
+            return
         if normal and self.output_directory:
             candidates = list(self.output_directory.glob(f"{self.current_output_stem}*.md"))
             if candidates:
