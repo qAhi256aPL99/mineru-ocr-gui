@@ -71,6 +71,27 @@ class GuiMemoryTests(unittest.TestCase):
             self.window.parse_finished(1, QtCore.QProcess.NormalExit)
             start.assert_called_once_with(Path("sample.pdf"), cpu_retry=True)
 
+    def test_process_output_and_failure_are_persisted(self):
+        self.window.log_path = Path(self.directory.name) / "logs" / "mineru-gui.log"
+        self.window.current_input = Path("sample.pdf")
+        self.window.active_tier = "basic"
+        self.window.active_pages = "1"
+        self.window.process = Mock()
+        self.window.process.readAllStandardOutput.side_effect = [b"worker failure\n", b""]
+        self.window.parse_finished(2, QtCore.QProcess.NormalExit)
+        text = self.window.log_path.read_text(encoding="utf-8")
+        self.assertIn("worker failure", text)
+        self.assertIn("识别失败", text)
+        self.assertIn("exit_code=2", text)
+
+    def test_log_rotates_at_size_limit(self):
+        self.window.log_path = Path(self.directory.name) / "logs" / "mineru-gui.log"
+        self.window.log_path.parent.mkdir(parents=True)
+        self.window.log_path.write_bytes(b"x" * self.window.LOG_MAX_BYTES)
+        self.window._write_log("next session")
+        self.assertTrue(self.window.log_path.with_suffix(".log.1").is_file())
+        self.assertIn("next session", self.window.log_path.read_text(encoding="utf-8"))
+
     def test_cpu_failure_and_cancel_do_not_retry(self):
         for cpu_retry, cancelled in [(True, False), (False, True)]:
             self.window.memory_error = True

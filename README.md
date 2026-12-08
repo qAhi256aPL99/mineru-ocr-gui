@@ -36,12 +36,12 @@ MinerU/PyTorch 的 GPU 安装方式受显卡、驱动和 CUDA 版本影响。上
 - 显存预算不是整个程序的严格显存上限：驱动、CUDA 上下文等仍有额外占用；其他程序也可能使用显存。
 - 自选输出目录，Markdown 文件平铺输出。
 - 保留标题、段落、表格和 OCR 文本，移除图片引用和图片块。
-- 日志显示扫描总数、当前文件、成功数和失败数。
+- 日志显示扫描总数、当前文件、成功数和失败数，并持久化到 `logs/mineru-gui.log`。日志记录识别参数、MinerU 输出、错误、退出状态和 CPU 重试；达到 5 MiB 后轮转为 `mineru-gui.log.1`。
 - `mineru-gui.ini` 记忆输入、输出、页码、档位、模式和窗口位置。
 
 ## 运行资源与输出
 
-`.venv-mineru`、`.cache`、`.mineru`、`.modelscope`、用户配置和识别输出均不提交仓库。开发机可以用普通目录或目录联接提供这些资源；目录联接不是运行要求。GUI 优先使用 `.venv-mineru\Scripts\python.exe`，否则查找 `PATH` 中安装了 MinerU 的 `python.exe`，通过 `mineru_worker.py` 设置内存策略后调用 MinerU Kit。部署时须将此脚本放在程序同目录。
+`.venv-mineru`、`.cache`、`.mineru`、`.modelscope`、`logs`、用户配置和识别输出均不提交仓库。开发机可以用普通目录或目录联接提供这些资源；目录联接不是运行要求。GUI 优先使用 `.venv-mineru\Scripts\python.exe`，否则查找 `PATH` 中安装了 MinerU 的 `python.exe`，通过 `mineru_worker.py` 设置内存策略后调用 MinerU Kit。部署时须将此脚本放在程序同目录。
 
 ## 验证
 

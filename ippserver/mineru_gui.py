@@ -4,6 +4,7 @@ import re
 import os
 import sys
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -32,6 +33,8 @@ class DirectoryScanner(QtCore.QObject):
 
 
 class Window(QtWidgets.QWidget):
+    LOG_MAX_BYTES = 5 * 1024 * 1024
+
     def __init__(self):
         super().__init__()
         # In a compiled one-file build resources live beside the EXE.
@@ -55,6 +58,7 @@ class Window(QtWidgets.QWidget):
         self.settings = QtCore.QSettings(
             str(self.project_root / "mineru-gui.ini"), QtCore.QSettings.IniFormat
         )
+        self.log_path = self.project_root / "logs" / "mineru-gui.log"
         self.last_log_line = ""
         self.memory_error = False
         self.memory_log_tail = ""
@@ -147,6 +151,7 @@ class Window(QtWidgets.QWidget):
         layout.addWidget(splitter, 1)
 
         self._load_settings()
+        self._write_log("GUI 启动")
         self.input.edit.textChanged.connect(self._save_settings)
         self.batch_mode.toggled.connect(self._save_settings)
         self.batch_input.edit.textChanged.connect(self._save_settings)
@@ -183,6 +188,17 @@ class Window(QtWidgets.QWidget):
         self.settings.setValue("memory_mb", self.memory_budget.value())
         self.settings.sync()
 
+    def _write_log(self, message):
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        if self.log_path.is_file() and self.log_path.stat().st_size >= self.LOG_MAX_BYTES:
+            backup = self.log_path.with_suffix(".log.1")
+            if backup.is_file():
+                backup.unlink()
+            self.log_path.replace(backup)
+        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        with self.log_path.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write(f"{timestamp} {message.rstrip()}\n")
+
     def update_output_name(self, input_path):
         if input_path and not self.output_name.isModified():
             self.output_name.setText(f"{Path(input_path).stem}.md")
@@ -201,6 +217,7 @@ class Window(QtWidgets.QWidget):
             self.batch_cancelled = False
             self.log.clear()
             self.status.setText(f"正在递归扫描：{directory}")
+            self._write_log(f"开始扫描目录 input={directory}")
             self.stage.setText("扫描 PDF")
             self.progress.setRange(0, 0)
             self.start.setEnabled(False)
@@ -234,6 +251,7 @@ class Window(QtWidgets.QWidget):
         self.batch_done = 0
         self.batch_failed = 0
         self.log.appendPlainText(f"递归发现 {self.batch_total} 个 PDF：{self.batch_input.text()}")
+        self._write_log(f"扫描完成 pdf_count={self.batch_total} input={self.batch_input.text()}")
         self._start_next_parse()
 
     def _scan_thread_finished(self):
@@ -301,7 +319,9 @@ class Window(QtWidgets.QWidget):
             self.active_tier = self.tier.currentText()
             self.active_pages = self.pages.text().strip() or "all"
         else:
-            self.log.appendPlainText("显存不足，释放原进程后以相同档位使用 CPU 重试。")
+            retry_message = "显存不足，释放原进程后以相同档位使用 CPU 重试。"
+            self.log.appendPlainText(retry_message)
+            self._write_log(f"{retry_message} input={input_path} tier={self.active_tier} pages={self.active_pages}")
         self.progress.setValue(0)
         self.stage.setText("启动 MinerU")
         self.status.setText("正在识别...")
@@ -333,12 +353,18 @@ class Window(QtWidgets.QWidget):
             "--pages", self.active_pages,
             "--tier", self.active_tier, "--ocr-mode", "auto",
         ]
+        self._write_log(
+            f"开始识别 input={input_path} output={self.output_directory / output_name} "
+            f"tier={self.active_tier} pages={self.active_pages} memory_mb={self.memory_budget.value()} "
+            f"cpu_retry={cpu_retry}"
+        )
         self.process.start(str(python), arguments)
 
     def read_process_output(self):
         if self.process:
             data = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
             if data:
+                self._write_log(data)
                 memory_text = (self.memory_log_tail + data).lower()
                 if any(marker in memory_text for marker in (
                     "cuda out of memory", "cuda error: out of memory",
@@ -398,12 +424,15 @@ class Window(QtWidgets.QWidget):
             self.status.setText(f"识别完成：{self.output_path}")
             self.stage.setText("完成")
             self.progress.setValue(100)
+            self._write_log(f"识别完成 input={self.current_input} output={self.output_path}")
         elif normal:
             self.status.setText("进程完成，但未找到输出文件。")
             self.stage.setText("未找到输出")
+            self._write_log(f"进程完成但未找到输出 input={self.current_input}")
         else:
             self.status.setText(f"识别失败，退出码 {exit_code}")
             self.stage.setText("失败")
+            self._write_log(f"识别失败 input={self.current_input} exit_code={exit_code} exit_status={exit_status}")
         self.process = None
         if self.batch_mode.isChecked():
             if normal and self.output_path and self.output_path.is_file():
@@ -442,6 +471,9 @@ class Window(QtWidgets.QWidget):
         if self.process:
             self.status.setText(f"进程错误：{self.process.errorString()}")
             self.stage.setText("进程错误")
+            self._write_log(
+                f"进程错误 input={self.current_input} error={error} message={self.process.errorString()}"
+            )
         if error == QtCore.QProcess.FailedToStart:
             self.start.setEnabled(True)
             self.stop.setEnabled(False)
@@ -459,6 +491,7 @@ class Window(QtWidgets.QWidget):
         self.stop.setEnabled(False)
         self.status.setText("已停止")
         self.stage.setText("已停止")
+        self._write_log(f"已停止 input={self.current_input}")
 
     def show_output_directory(self):
         output_directory = Path(self.output_directory_picker.text())
