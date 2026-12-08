@@ -55,3 +55,7 @@ MinerU/PyTorch 的 GPU 安装方式受显卡、驱动和 CUDA 版本影响。上
 可用 `python tests/verify_pdf.py "PDF路径" --tier advanced --pages 3` 验证真实 GUI 工作进程、结果过滤和加载；加 `--force-oom` 可将测试预算降至 1 MiB，验证同档位 CPU 重试。该脚本离屏运行，不覆盖用户设置，输出保存在忽略提交的 `mineru-output/low-memory-test/`。
 
 当前仓库没有自动下载模型或内置测试 PDF。语法检查只验证 Python 文件可加载；OCR 功能交付前仍需用真实 PDF 完成一次端到端识别。
+
+## 许可证
+
+本项目代码采用 [MIT License](LICENSE)。MinerU、模型及其他依赖仍适用各自的许可证和使用条款。

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- 以 MIT License 开放项目源代码，并明确第三方依赖和模型遵循各自许可。
 - GUI 运行日志持久化到 `logs/mineru-gui.log`，记录识别参数、MinerU 输出、错误、退出状态和 CPU 重试；达到 5 MiB 时保留一个轮转备份。
 - 增加默认 3072 MiB 的 PyTorch 显存预算、单页窗口和小批量识别；Windows 视觉模型使用 CPU 单并发，保留识别档位及上下文长度。
 - 显存不足时在新进程中以相同档位、页码使用 CPU 重试一次；修正自定义 Markdown 输出路径。
